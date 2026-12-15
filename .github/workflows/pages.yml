@@ -2,7 +2,7 @@ name: Deploy web app to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/fervent-keller-qnnc1u]
     paths: ['web/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
