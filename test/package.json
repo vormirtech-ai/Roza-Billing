@@ -1,0 +1,13 @@
+{
+  "name": "roza-billing-tests",
+  "private": true,
+  "description": "Local tests only. Not deployed.",
+  "scripts": {
+    "sql": "node sql-tests.mjs",
+    "e2e": "node e2e.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "ws": "^8.18.0"
+  }
+}
