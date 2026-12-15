@@ -2,7 +2,8 @@ name: Deploy web app to GitHub Pages
 
 on:
   push:
-    branches: [main, claude/fervent-keller-qnnc1u]
+    # the default branch; GitHub Pages' protection rules only allow this one
+    branches: [claude/fervent-keller-qnnc1u]
     paths: ['web/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
