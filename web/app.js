@@ -113,16 +113,28 @@ function sheet(title, body, opts = {}) {
     <div class="sheet-b"></div></div></div>`);
   const b = $('.sheet-b', ov);
   if (typeof body === 'string') b.innerHTML = body; else if (body) b.appendChild(body);
-  const close = () => { ov.remove(); opts.onClose && opts.onClose(); };
+  const close = () => { if (!ov.isConnected) return; ov.remove(); opts.onClose && opts.onClose(); };
+  ov.__close = close;
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
   document.body.appendChild(ov);
+  backGuard();
   return { el: b, root: ov, close };
 }
+// One extra history entry while any sheet is open: the phone's back button (or Esc) closes the top sheet
+// instead of leaving the app. A sheet closed by tapping leaves the entry; the next back press then does nothing.
+let guarded = false;
+function backGuard() { if (!guarded) { try { history.pushState({ rzSheet: 1 }, ''); guarded = true; } catch (_) { /* ignore */ } } }
+function closeTopSheet() { const ovs = $$('.ov'); const top = ovs[ovs.length - 1]; if (!top) return false; if (top.__close) top.__close(); else top.remove(); return true; }
+window.addEventListener('popstate', () => { guarded = false; if (closeTopSheet() && $$('.ov').length) backGuard(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $$('.ov').length) { e.preventDefault(); closeTopSheet(); } });
+// a mouse wheel over a focused number box must not change the amount
+document.addEventListener('wheel', (e) => { const a = document.activeElement; if (a && a.type === 'number' && e.target === a) a.blur(); }, { passive: true });
 function ask(msg, okText = 'Yes', danger = false) {
   return new Promise((res) => {
     const s = sheet('Please confirm', `<p>${esc(msg)}</p><div class="row" style="margin-top:14px"><button class="btn grow" data-no>Cancel</button><button class="btn grow ${danger ? 'dan' : 'pri'}" data-yes>${esc(okText)}</button></div>`, { onClose: () => res(false) });
     $('[data-no]', s.el).onclick = () => s.close();
     $('[data-yes]', s.el).onclick = () => { s.root.remove(); res(true); };
+    s.root.__close = () => { if (s.root.isConnected) s.close(); };
   });
 }
 
@@ -145,7 +157,7 @@ async function start() {
 }
 
 function showConnect() {
-  $('#app').innerHTML = `<div class="login"><div class="lg"><img src="logo.png" alt="Roza Perfumes"></div><div class="box">
+  $('#app').innerHTML = `<div class="login"><div class="lg"><img src="logo-256.jpg" alt="Roza Perfumes"></div><div class="box">
     <h2>Connect database</h2><p class="mute small">One-time setup on this device. Find these in Supabase → Project Settings → API.</p>
     <div class="err hidden" id="cerr"></div>
     <label class="fld"><span>Project URL</span><input class="inp" id="curl" placeholder="https://xxxx.supabase.co" autocomplete="off"></label>
@@ -160,11 +172,11 @@ function showConnect() {
 
 function showLogin() {
   const fromLocal = !(window.APP_CONFIG && window.APP_CONFIG.url);
-  $('#app').innerHTML = `<div class="login"><div class="lg"><img src="logo.png" alt="Roza Perfumes"></div>
+  $('#app').innerHTML = `<div class="login"><div class="lg"><img src="logo-256.jpg" alt="Roza Perfumes"></div>
     <form class="box" id="lf" autocomplete="on">
       <h2 style="text-align:center">Sign in</h2>
       <div class="err hidden" id="lerr" role="alert"></div>
-      <label class="fld"><span>Username or email</span><input class="inp" id="lu" name="username" autocomplete="username" autocapitalize="none" placeholder="shop" required></label>
+      <label class="fld"><span>Username or email</span><input class="inp" id="lu" name="username" autocomplete="username" autocapitalize="none" placeholder="shopbilling" required></label>
       <label class="fld"><span>Password</span><input class="inp" id="lp" name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn pri block" id="lgo" type="submit">Sign in</button>
       ${fromLocal ? '<p class="small mute" style="text-align:center;margin:12px 0 0"><a href="#" id="lreset">Change database</a></p>' : ''}
@@ -226,7 +238,7 @@ function tabsFor() {
 function renderShell() {
   $('#app').innerHTML = `
   <header class="top"><div class="top-in">
-    <div class="logo"><img src="logo.png" alt=""></div>
+    <div class="logo"><img src="logo-256.jpg" alt="" width="44" height="44"></div>
     <div class="brand"><b>${esc(S.set.shop || APP_NAME)}</b><small>${esc(S.me.name || S.user.email)} · ${S.isAdmin ? 'Owner' : 'Shop'}</small></div>
     ${S.isAdmin ? `<div class="today" id="today"><small>Today</small>${inr(S.today)}</div>
     <button class="ibtn" id="bell" aria-label="New bills">${I.bell}<span class="badge hidden" id="bcount">0</span></button>` : ''}
@@ -242,6 +254,10 @@ function renderShell() {
 async function signOut() {
   if (S.channel) S.sb.removeChannel(S.channel);
   S.channel = null; S.booted = false;
+  closeBillView(); $$('.ov').forEach((o) => o.remove());
+  S.cart = newCart(); S.editing = null; saveCart();
+  S.chat = []; ls.set('rz_chat', []); S.sold30 = null;
+  S.hist = { f: 'today', q: '', rows: [], from: 0, more: false };
   await S.sb.auth.signOut();
 }
 function go(tab) {
@@ -381,6 +397,7 @@ function renderCart() {
   const c = S.cart, lock = locked(), t = cartTotals();
   const gstPct = S.editing ? S.editing.gst_pct : S.set.gst;
   const n = c.items.reduce((a, i) => a + i.qty, 0);
+  if (inSheet) { const h = $('.sheet-h h2', billView.root); if (h) h.textContent = S.editing ? `Edit bill ${S.editing.no}` : 'View bill'; }
   el.innerHTML = `${inSheet ? '' : `<h2 style="margin-top:0">${S.editing ? 'Edit bill ' + esc(S.editing.no) : 'Bill'}</h2>`}
     ${c.items.length ? `<div class="small mute" style="margin-bottom:2px">${n} item${n === 1 ? '' : 's'}</div><div id="lines">${c.items.map((i, k) => `<div class="ln"><div class="grow"><b>${esc(i.name)}</b><div class="small mute">${esc(itemCat(i))} · ${i.ml} ml${lock ? ' · ' + inr(i.price) : ''}</div>${lock ? '' : `<label class="lpw small mute">₹ <input class="lp" data-pr="${k}" type="number" inputmode="decimal" min="0" value="${i.price}" aria-label="Price of ${esc(i.name)}"> each</label>`}</div>
       <div class="qty"><button data-m="${k}" aria-label="Less">${I.minus}</button><span>${i.qty}</span><button data-p="${k}" aria-label="More">${I.plus}</button></div>
@@ -434,8 +451,8 @@ function updTotals() {
 let saving = false;
 async function saveBill() {
   if (saving) return;
-  const c = S.cart, err = $('#serr');
-  const show = (m) => { if (err) { err.textContent = m; err.classList.remove('hidden'); } toast(m, { err: true }); };
+  const c = S.cart;
+  const show = (m) => { const err = $('#serr'); if (err) { err.textContent = m; err.classList.remove('hidden'); } toast(m, { err: true }); };
   if (!c.items.length) return show('Add at least one item.');
   if (c.phone && c.phone.length !== 10) return show('Phone number must have 10 digits.');
   const waNo = c.waSame !== false ? c.phone : c.wa;
@@ -454,7 +471,14 @@ async function saveBill() {
     S.cart = newCart(); S.cart.pay = S.set.pays[0]; S.editing = null; saveCart();
     closeBillView(); go('bill'); refreshCounters();
     openBill(data);
-  } catch (e) { show(errMsg(e)); }
+  } catch (e) {
+    // the bill being edited was deleted meanwhile (e.g. by the owner on another phone): keep the items as a new bill
+    if (S.editing && (e.code === 'PGRST116' || /0 rows|no rows|not found/i.test(errMsg(e)))) {
+      S.editing = null; saveCart(); renderCart();
+      return show('This bill was deleted on another device. Your items are kept: tap Save & share to save them as a new bill.');
+    }
+    show(errMsg(e));
+  }
   finally { saving = false; $$('#save').forEach((b) => (b.disabled = false)); }
 }
 
@@ -492,7 +516,7 @@ function catGroups(items) {
 const custLine = (b) => [b.cust, b.phone && 'Ph +' + b.phone, b.wa && b.wa !== b.phone && 'WhatsApp +' + b.wa].filter(Boolean).join(' · ');
 function receiptHtml(b) {
   const st = b.status === 'settled' ? '<span class="tag ok">Settled</span>' : '<span class="tag warn">Unsettled</span>';
-  return `<div class="rcpt" id="rcpt"><div class="rh"><img src="logo.png" alt=""><b>${esc(S.set.shop || APP_NAME)}</b>
+  return `<div class="rcpt" id="rcpt"><div class="rh"><img src="logo-256.jpg" alt=""><b>${esc(S.set.shop || APP_NAME)}</b>
     ${S.set.addr ? `<div class="small">${esc(S.set.addr)}</div>` : ''}${S.set.phone ? `<div class="small">Ph: ${esc(S.set.phone)}</div>` : ''}${S.set.gstin ? `<div class="small">GSTIN: ${esc(S.set.gstin)}</div>` : ''}</div>
     <div class="row small"><div class="grow">Bill <b>${esc(b.no)}</b><br>${fmtDate(b.created_at)}</div><div class="right">${st}${b.cashier_name ? `<br><span class="mute">by ${esc(b.cashier_name)}</span>` : ''}</div></div>
     ${custLine(b) ? `<div class="small" style="margin-top:6px">Customer: <b>${esc(custLine(b))}</b></div>` : ''}
@@ -550,7 +574,7 @@ async function openBill(bOrId) {
 function loadImg(src) { return new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
 async function drawReceipt(b) {
   const W = 600, P = 32, sc = 2;
-  const logo = await loadImg('logo.png');
+  const logo = await loadImg('logo-256.jpg');
   const lines = [];
   const meas = document.createElement('canvas').getContext('2d');
   const wrap = (txt, font, max) => { meas.font = font; const out = []; let cur = ''; String(txt).split(' ').forEach((w) => { const t = cur ? cur + ' ' + w : w; if (meas.measureText(t).width > max && cur) { out.push(cur); cur = w; } else cur = t; }); if (cur) out.push(cur); return out; };
@@ -644,8 +668,10 @@ function viewHistory(v) {
   $$('#hf .chip').forEach((c) => (c.onclick = () => { H.f = c.dataset.f; $$('#hf .chip').forEach((x) => x.classList.toggle('on', x === c)); loadHistory(true); }));
   loadHistory(true);
 }
+let histSeq = 0;
 async function loadHistory(reset) {
   const H = S.hist, el = $('#hlist'); if (!el) return;
+  const seq = ++histSeq;
   if (reset) { H.rows = []; H.from = 0; el.innerHTML = '<div class="empty"><div class="spin" style="margin:auto"></div></div>'; }
   let q = S.sb.from('bills').select('*').order('created_at', { ascending: false }).range(H.from, H.from + 49);
   if (H.f === 'today') q = q.gte('created_at', startOfDay().toISOString());
@@ -653,7 +679,7 @@ async function loadHistory(reset) {
   if (H.f === 'unsettled') q = q.eq('status', 'unsettled');
   if (H.q) { const s = H.q.replace(/[^\p{L}\p{N} @.+-]/gu, ' ').trim(); if (s) q = q.or(`no.ilike.*${s}*,cust.ilike.*${s}*,phone.ilike.*${s}*,wa.ilike.*${s}*`); }
   const { data, error } = await q;
-  if (!$('#hlist')) return;
+  if (seq !== histSeq || !$('#hlist')) return;
   if (error) { el.innerHTML = `<div class="err">${esc(errMsg(error))}</div>`; return; }
   H.rows = H.rows.concat(data); H.from += data.length; H.more = data.length === 50;
   renderHistory();
@@ -862,11 +888,13 @@ function bars(title, map, fmt, limit = 10) {
   const e = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, limit); const max = e.length ? e[0][1] : 1;
   return `<div class="card pad sec"><h3 style="margin-top:0">${title}</h3>${e.length ? `<div class="bars">${e.map(([k, val]) => `<div class="b"><div class="l"><span>${esc(k)}</span><span><b>${fmt(val)}</b></span></div><div class="t"><i style="width:${Math.max(2, val / max * 100)}%"></i></div></div>`).join('')}</div>` : '<p class="mute small">No data</p>'}</div>`;
 }
+let repSeq = 0;
 async function runReport() {
-  const out = $('#rout'); if (!out) return;
-  let bills; const [from, to] = rangeFor(S.rep.preset);
-  try { bills = await fetchBills(from, to); } catch (e) { out.innerHTML = `<div class="err">${esc(errMsg(e))}</div>`; return; }
   if (!$('#rout')) return;
+  const seq = ++repSeq;
+  let bills; const [from, to] = rangeFor(S.rep.preset);
+  try { bills = await fetchBills(from, to); } catch (e) { if (seq === repSeq && $('#rout')) $('#rout').innerHTML = `<div class="err">${esc(errMsg(e))}</div>`; return; }
+  const out = $('#rout'); if (seq !== repSeq || !out) return;
   const sum = (f) => r2(bills.reduce((a, b) => a + f(b), 0));
   const sales = sum((b) => num(b.total)), n = bills.length, items = sum((b) => b.items.reduce((a, i) => a + num(i.qty), 0));
   const uns = sum((b) => (b.status === 'unsettled' ? num(b.total) : 0)), disc = sum((b) => num(b.disc));
@@ -920,7 +948,7 @@ function viewSettings(v) {
       <div class="row wrap"><button class="btn sm" type="button" id="greset">Reset to default</button><button class="btn sm gold" type="button" id="gtest">${I.ai} Save &amp; test AI</button></div>
       <div class="small" id="gout" style="margin-top:8px"></div></div>
     <div class="card pad sec"><h3 style="margin-top:0">Logins</h3><div id="logins" class="list"><div class="li mute">Loading…</div></div>
-      <p class="small mute">Add a login in Supabase → Authentication → Users → Add user. Username “shop” = shop@${LOGIN_DOMAIN}. New logins start as Shop.</p></div>
+      <p class="small mute">Add a login in Supabase → Authentication → Users → Add user. Use an email like shopbilling@${LOGIN_DOMAIN}; then the username on the sign-in screen is just “shopbilling”. New logins start as Shop.</p></div>
     <div class="card pad sec"><h3 style="margin-top:0">Backup</h3><button class="btn" type="button" id="bk">${I.dl} Download backup (JSON)</button></div>
     <div class="err hidden" id="sferr"></div>
     <div class="row sec"><button class="btn" type="button" id="so">${I.out} Sign out</button><button class="btn pri grow" type="submit">${I.check} Save settings</button></div>
@@ -1148,7 +1176,7 @@ async function storeData() {
   const sold = await sold30();
   const lines = S.products.filter((p) => p.active).map((p) => {
     const sz = sizeSort(p.sizes); const pr = hasPrice(p) ? sz.map((s) => `${s.ml}ml ${s.price > 0 ? '₹' + s.price : 'price not set'}`).join(', ') : 'price not set';
-    const f = [`[[${p.name}]]`, p.inspired && `inspired by ${p.inspired}`, p.brand && `group ${p.brand}`, p.perfumer && `maker ${p.perfumer}`, p.gender, p.family && `family ${p.family}`, pr,
+    const f = [`[[${p.name}]]`, catOf(p), p.inspired && `inspired by ${p.inspired}`, p.brand && `group ${p.brand}`, p.perfumer && `maker ${p.perfumer}`, p.gender, p.family && `family ${p.family}`, pr,
       p.top && `top ${p.top}`, p.heart && `heart ${p.heart}`, p.base && `base ${p.base}`, p.description, p.best_for && `best for ${p.best_for}`, p.longevity && `longevity ${p.longevity}`, `sold 30d: ${sold[p.name] || 0}`];
     return '- ' + f.filter(Boolean).join(' | ');
   });
@@ -1222,8 +1250,8 @@ const NOTE_SCHEMA = {
   required: ['family', 'gender', 'top', 'heart', 'base', 'desc', 'bestFor', 'longevity', 'confidence']
 };
 async function aiNotes(p) {
-  const q = `Write product notes for this perfume oil sold at Roza Perfumes.\nName: ${p.name}\n${p.inspired ? 'Inspired by: ' + p.inspired + '\n' : ''}${p.brand ? 'Group: ' + p.brand + '\n' : ''}${p.category ? 'Category: ' + p.category + '\n' : ''}
-Rules: if it is inspired by a known perfume, use that perfume's real notes and set confidence "known"; otherwise infer from the name and set confidence "inferred". desc: 1-2 short selling sentences in English, say "inspired by" for designer versions, no medical claims. family e.g. "Woody Aromatic". top/heart/base: comma lists of 2-4 notes. bestFor: seasons/occasions, short. longevity: for a perfume oil, e.g. "6-8 hours".`;
+  const q = `Write product notes for this ${(p.category || 'Perfume').toLowerCase()} sold at Roza Perfumes.\nName: ${p.name}\n${p.inspired ? 'Inspired by: ' + p.inspired + '\n' : ''}${p.brand ? 'Group: ' + p.brand + '\n' : ''}${p.category ? 'Category: ' + p.category + '\n' : ''}
+Rules: if it is inspired by a known perfume, use that perfume's real notes and set confidence "known"; otherwise infer from the name and set confidence "inferred". desc: 1-2 short selling sentences in English, say "inspired by" for designer versions, no medical claims. family e.g. "Woody Aromatic". top/heart/base: comma lists of 2-4 notes. bestFor: seasons/occasions, short. longevity: for this kind of product, e.g. "6-8 hours" (for an essential oil, describe how long the aroma lasts).`;
   const t = await gemini([{ role: 'user', text: q }], 'You are a precise perfume expert. Answer only with JSON that matches the schema.', { temperature: 0.3, responseMimeType: 'application/json', responseSchema: NOTE_SCHEMA });
   return JSON.parse(t);
 }

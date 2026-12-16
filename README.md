@@ -10,8 +10,8 @@ A phone-first billing app for the Roza Perfumes counter: products in three categ
 
 | Login | Username on the login screen | Can do |
 |---|---|---|
-| Owner (admin) | your email | everything: bills, settle, edit, delete, products, reports, settings, AI, notifications |
-| Shop (cashier) | `shop` (= `shop@rozaperfumes.app`) | new bills at the owner's prices, view and re-share history, AI |
+| Shop Admin (owner) | `shopadmin` (= `shopadmin@rozaperfumes.app`) | everything: bills, settle, edit, delete, products, reports, settings, AI, notifications |
+| Shop Billing (counter) | `shopbilling` (= `shopbilling@rozaperfumes.app`) | new bills at the owner's prices, view and re-share history, AI |
 
 The shop login can change price or give a discount only if the owner turns on **Settings → Shop login can change price and discount** (off by default).
 
@@ -88,6 +88,10 @@ The list had **names only, no prices**, so every product starts with 6 ml and 12
 - No duplicates or blank rows found.
 
 To regenerate `003-products.sql` after editing `tools/products.tsv`: `python3 tools/make_products_sql.py`.
+
+## Billing on a phone
+
+Tap products to add them; the bar at the bottom shows the items and total with **View bill**. View bill is where the bill is checked and changed before saving: quantity, remove, price per line (owner), discount, payment, customer name, phone and WhatsApp number, **Add more items**, then **Save & share bill**. The phone's back button (or Esc on a computer) closes the open screen instead of leaving the app. Signing out clears the unsaved bill and AI chat on that device. On a wide screen the bill stays beside the products.
 
 ## Categories and customer details
 
