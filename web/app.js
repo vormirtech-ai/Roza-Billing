@@ -246,6 +246,7 @@ async function signOut() {
 }
 function go(tab) {
   if (!tabsFor().some((t) => t[0] === tab)) tab = 'bill';
+  if (tab !== 'bill') closeBillView();
   S.tab = tab;
   $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   const v = $('#view'); v.innerHTML = '';
@@ -343,7 +344,9 @@ function openProductSheet(p) {
     const price = lock ? sel.price : r2(pr.value);
     if (!(price > 0)) { const e = $('#perr', s.el); e.textContent = 'Enter a price for this size.'; e.classList.remove('hidden'); return; }
     addToCart({ pid: p.id, name: p.name, cat: catOf(p), ml: sel.ml, qty, price });
-    s.close(); toast(`Added ${p.name} ${sel.ml} ml ×${qty}`);
+    s.close();
+    if (narrow()) toast(`Added ${p.name} ${sel.ml} ml ×${qty} · tap to view bill`, { onClick: openBillView });
+    else toast(`Added ${p.name} ${sel.ml} ml ×${qty}`);
   };
   sync();
 }
@@ -358,17 +361,33 @@ function cartTotals() {
   const gst = S.editing ? S.editing.gst_pct : S.set.gst;
   return calc(S.cart.items, S.cart.discType, lock ? 0 : S.cart.discVal, gst);
 }
+// phones (narrow screens) review the bill on the View bill screen; wide screens show it beside the products
+const narrow = () => window.matchMedia('(max-width: 819px)').matches;
+let billView = null;
+function openBillView() {
+  if (billView) return;
+  if (S.tab !== 'bill') go('bill');
+  const inline = $('#cart'); if (inline) inline.innerHTML = '';
+  billView = sheet(S.editing ? `Edit bill ${S.editing.no}` : 'View bill', '<div class="cart-v" id="cartv"></div>', {
+    onClose: () => { billView = null; renderCart(); }
+  });
+  billView.root.classList.add('bill-ov');
+  renderCart();
+}
+function closeBillView() { if (billView) { const b = billView; billView = null; b.root.remove(); } }
 function renderCart() {
-  const el = $('#cart'); if (!el) return;
+  const inSheet = !!billView;
+  const el = inSheet ? $('#cartv', billView.el) : $('#cart'); if (!el) return;
   const c = S.cart, lock = locked(), t = cartTotals();
   const gstPct = S.editing ? S.editing.gst_pct : S.set.gst;
   const n = c.items.reduce((a, i) => a + i.qty, 0);
-  el.innerHTML = `<h2 style="margin-top:0">${S.editing ? 'Edit bill ' + esc(S.editing.no) : 'Bill'}</h2>
-    ${c.items.length ? `<div id="lines">${c.items.map((i, k) => `<div class="ln"><div class="grow"><b>${esc(i.name)}</b><div class="small mute">${esc(itemCat(i))} · ${i.ml} ml · ${inr(i.price)}</div></div>
+  el.innerHTML = `${inSheet ? '' : `<h2 style="margin-top:0">${S.editing ? 'Edit bill ' + esc(S.editing.no) : 'Bill'}</h2>`}
+    ${c.items.length ? `<div class="small mute" style="margin-bottom:2px">${n} item${n === 1 ? '' : 's'}</div><div id="lines">${c.items.map((i, k) => `<div class="ln"><div class="grow"><b>${esc(i.name)}</b><div class="small mute">${esc(itemCat(i))} · ${i.ml} ml${lock ? ' · ' + inr(i.price) : ''}</div>${lock ? '' : `<label class="lpw small mute">₹ <input class="lp" data-pr="${k}" type="number" inputmode="decimal" min="0" value="${i.price}" aria-label="Price of ${esc(i.name)}"> each</label>`}</div>
       <div class="qty"><button data-m="${k}" aria-label="Less">${I.minus}</button><span>${i.qty}</span><button data-p="${k}" aria-label="More">${I.plus}</button></div>
       <div style="min-width:64px" class="right"><b>${inr(i.qty * i.price)}</b></div>
       <button class="ibtn" data-r="${k}" aria-label="Remove" style="color:var(--rose)">${I.x}</button></div>`).join('')}</div>`
     : `<div class="empty" style="padding:20px 8px">${I.bill}<div>Tap a perfume to add it to the bill.</div></div>`}
+    ${inSheet ? `<button class="btn block" id="more" style="margin-top:10px">${I.plus} Add more items</button>` : ''}
     ${lock ? '' : `<div class="fld" style="margin-top:12px"><span>Discount</span><div class="row"><div class="seg" style="width:110px"><button data-dt="amt" class="${c.discType === 'amt' ? 'on' : ''}">₹</button><button data-dt="pct" class="${c.discType === 'pct' ? 'on' : ''}">%</button></div>
       <input class="inp grow" id="dv" type="number" inputmode="decimal" min="0" value="${c.discVal || ''}" placeholder="0"></div></div>`}
     <div class="fld" style="margin-top:12px"><span>Payment</span><div class="seg" id="pays">${S.set.pays.map((p) => `<button data-pay="${esc(p)}" class="${c.pay === p ? 'on' : ''}">${esc(p)}</button>`).join('')}</div></div>
@@ -377,13 +396,15 @@ function renderCart() {
     <label class="fld"><span>Phone number</span><input class="inp" id="phone" type="tel" inputmode="numeric" value="${esc(c.phone)}" placeholder="10-digit mobile (optional)"></label>
     <label class="switch" style="margin:-2px 0 8px"><input type="checkbox" id="wasame" ${c.waSame !== false ? 'checked' : ''}><span>WhatsApp on the same number</span></label>
     <label class="fld ${c.waSame !== false ? 'hidden' : ''}" id="wafld"><span>WhatsApp number (bill is sent here)</span><input class="inp" id="wa" type="tel" inputmode="numeric" value="${esc(c.wa)}" placeholder="10-digit WhatsApp number"></label></div>
-    <div id="tots">${totalsHtml(t, gstPct)}</div>
+    ${c.items.length ? '<button class="btn block dan" id="clr" style="margin-top:4px">Clear bill</button>' : ''}
+    <div class="save-bar"><div id="tots">${totalsHtml(t, gstPct)}</div>
     <div class="err hidden" id="serr" role="alert"></div>
-    <button class="btn gold block" id="save" ${c.items.length ? '' : 'disabled'} style="margin-top:10px">${I.check} ${S.editing ? 'Save changes' : 'Save & share bill'}</button>
-    ${c.items.length ? '<button class="btn block" id="clr" style="margin-top:8px">Clear bill</button>' : ''}`;
+    <button class="btn gold block" id="save" ${c.items.length ? '' : 'disabled'} style="margin-top:10px">${I.check} ${S.editing ? 'Save changes' : 'Save & share bill'}</button></div>`;
   $$('[data-m]', el).forEach((b) => (b.onclick = () => { const i = c.items[b.dataset.m]; i.qty = Math.max(1, i.qty - 1); saveCart(); renderCart(); }));
   $$('[data-p]', el).forEach((b) => (b.onclick = () => { const i = c.items[b.dataset.p]; i.qty = Math.min(999, i.qty + 1); saveCart(); renderCart(); }));
   $$('[data-r]', el).forEach((b) => (b.onclick = () => { c.items.splice(+b.dataset.r, 1); saveCart(); renderCart(); }));
+  $$('[data-pr]', el).forEach((x) => (x.onchange = () => { c.items[+x.dataset.pr].price = Math.max(r2(x.value), 0); saveCart(); renderCart(); }));
+  const more = $('#more', el); if (more) more.onclick = () => { closeBillView(); renderCart(); };
   $$('[data-dt]', el).forEach((b) => (b.onclick = () => { c.discType = b.dataset.dt; saveCart(); renderCart(); }));
   $$('[data-pay]', el).forEach((b) => (b.onclick = () => { c.pay = b.dataset.pay; saveCart(); $$('[data-pay]', el).forEach((x) => x.classList.toggle('on', x === b)); }));
   const dv = $('#dv', el); if (dv) dv.oninput = () => { c.discVal = num(dv.value); saveCart(); updTotals(); };
@@ -392,12 +413,12 @@ function renderCart() {
   $('#wa', el).oninput = (e) => { e.target.value = c.wa = tenDigits(e.target.value); saveCart(); };
   $('#wasame', el).onchange = (e) => { c.waSame = e.target.checked; $('#wafld', el).classList.toggle('hidden', c.waSame); if (!c.waSame) $('#wa', el).focus(); saveCart(); };
   $('#save', el).onclick = saveBill;
-  const clr = $('#clr', el); if (clr) clr.onclick = async () => { if (await ask('Remove all items from this bill?', 'Clear')) { S.cart = newCart(); S.cart.pay = S.set.pays[0]; S.editing = null; saveCart(); go('bill'); } };
+  const clr = $('#clr', el); if (clr) clr.onclick = async () => { if (await ask('Remove all items from this bill?', 'Clear')) { closeBillView(); S.cart = newCart(); S.cart.pay = S.set.pays[0]; S.editing = null; saveCart(); go('bill'); } };
   const stot = $('#stot');
   if (stot) {
     stot.classList.toggle('hidden', !c.items.length);
-    stot.innerHTML = `<div class="grow small">${n} item${n === 1 ? '' : 's'}<br><b>${inr(t.total)}</b></div><button class="btn gold" id="ssave">${S.editing ? 'Save changes' : 'Save & share'}</button>`;
-    $('#ssave').onclick = () => { const p = $('#phone'); if (!c.phone && p && !S.editing) { p.scrollIntoView({ behavior: 'smooth', block: 'center' }); } saveBill(); };
+    stot.innerHTML = `<div class="grow small">${n} item${n === 1 ? '' : 's'}<br><b>${inr(t.total)}</b></div><button class="btn gold" id="sview">${I.bill} View bill</button>`;
+    $('#sview').onclick = openBillView;
   }
 }
 function totalsHtml(t, gstPct) {
@@ -425,16 +446,16 @@ async function saveBill() {
     items: c.items.map((i) => ({ pid: i.pid, name: i.name, cat: itemCat(i), ml: i.ml, qty: i.qty, price: i.price })),
     disc_type: c.discType, disc_val: locked() ? 0 : num(c.discVal), pay: c.pay || S.set.pays[0]
   };
-  saving = true; $$('#save,#ssave').forEach((b) => (b.disabled = true));
+  saving = true; $$('#save').forEach((b) => (b.disabled = true));
   try {
     const q = S.editing ? S.sb.from('bills').update(row).eq('id', S.editing.id) : S.sb.from('bills').insert(row);
     const { data, error } = await q.select().single();
     if (error) throw error;
     S.cart = newCart(); S.cart.pay = S.set.pays[0]; S.editing = null; saveCart();
-    go('bill'); refreshCounters();
+    closeBillView(); go('bill'); refreshCounters();
     openBill(data);
   } catch (e) { show(errMsg(e)); }
-  finally { saving = false; $$('#save,#ssave').forEach((b) => (b.disabled = false)); }
+  finally { saving = false; $$('#save').forEach((b) => (b.disabled = false)); }
 }
 
 // ------------------------------------------------------------------ RECEIPT
@@ -609,7 +630,7 @@ function editBill(b) {
   S.editing = { id: b.id, no: b.no, gst_pct: num(b.gst_pct) };
   const ph = (b.phone || '').slice(-10), wa = (b.wa || '').slice(-10);
   S.cart = { items: b.items.map((i) => ({ pid: i.pid, name: i.name, cat: itemCat(i), ml: num(i.ml), qty: num(i.qty), price: num(i.price) })), cust: b.cust || '', phone: ph, wa, waSame: !wa || wa === ph, discType: b.disc_type || 'amt', discVal: num(b.disc_val), pay: b.pay || S.set.pays[0] };
-  saveCart(); go('bill');
+  saveCart(); go('bill'); if (narrow()) openBillView();
 }
 
 // ------------------------------------------------------------------ HISTORY

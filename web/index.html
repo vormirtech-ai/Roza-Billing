@@ -130,6 +130,15 @@ textarea.inp{min-height:90px;resize:vertical}
 .tot.big{font-size:19px;font-weight:700;border-top:1px solid var(--line);margin-top:6px;padding-top:9px}
 .sticky-tot{position:fixed;left:0;right:0;bottom:calc(58px + var(--safe-b));z-index:25;background:var(--ink);color:#fff;padding:9px 12px;display:flex;align-items:center;gap:10px}
 .sticky-tot b{font-size:18px;color:var(--gold-l)}
+.sticky-tot .btn{min-width:140px}
+@media(max-width:819px){.bill-wrap>.cart{display:none}}
+.bill-ov .sheet{max-height:96vh}
+.cart-v .ln{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.cart-v .ln:last-child{border-bottom:0}
+.lpw{display:flex;align-items:center;gap:4px;margin-top:4px}
+.lp{width:72px;height:30px;border:1px solid #d9cfba;border-radius:8px;padding:2px 6px;font:inherit;font-size:14px;color:var(--ink);background:#fff}
+.save-bar{position:sticky;bottom:calc(-18px - var(--safe-b));background:var(--bg);margin:10px -16px 0;padding:10px 16px calc(14px + var(--safe-b));border-top:1px solid var(--line);box-shadow:0 -8px 16px -12px rgba(0,0,0,.25)}
+.cart .save-bar{position:static;margin:10px 0 0;padding:10px 0 0;box-shadow:none;background:none}
 .editing{background:var(--warn-l);color:var(--warn);border-radius:12px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:8px;font-weight:600}
 @media(min-width:820px){
   .bill-wrap{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
@@ -230,9 +239,9 @@ textarea.inp{min-height:90px;resize:vertical}
 <body>
 <div id="app"><div class="boot"><div class="spin"></div></div></div>
 <div id="toasts"></div>
-<script src="config.js?v=3"></script>
-<script src="vendor/supabase-2.120.1.js?v=3"></script>
-<script src="ai-prompt.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="config.js?v=4"></script>
+<script src="vendor/supabase-2.120.1.js?v=4"></script>
+<script src="ai-prompt.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
