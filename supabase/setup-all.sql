@@ -1,4 +1,4 @@
--- Roza Perfumes billing: complete database setup in one file (001 + 002 + 003 + 004).
+-- Roza Perfumes billing: complete database setup in one file (001 to 005).
 -- Paste all of it into Supabase -> SQL Editor -> Run. Safe to run more than once.
 
 -- ===================================================== 001-setup.sql
@@ -461,6 +461,27 @@ update public.bills b
                   from jsonb_array_elements(b.items) i)
  where exists (select 1 from jsonb_array_elements(b.items) i where not i ? 'cat');
 alter table public.bills enable trigger bills_before_write;
+
+-- ===================================================== 005-passwords.sql
+-- 005: the owner can set a new password for any login (Settings -> Logins -> Change password).
+-- The password itself is changed by the set-password Edge Function (it needs the server key).
+-- This function lets it also sign that login out on other devices.
+-- Only the server (service_role) may call it; signed-in users and visitors cannot.
+create or replace function public.revoke_sessions(target uuid, keep uuid default null)
+returns integer
+language sql
+security definer
+set search_path = ''
+as $$
+  with d as (
+    delete from auth.sessions
+     where user_id = target and (keep is null or id <> keep)
+    returning 1
+  )
+  select count(*)::int from d;
+$$;
+revoke all on function public.revoke_sessions(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.revoke_sessions(uuid, uuid) to service_role;
 
 -- ===================================================== this project
 update public.settings set data = data || jsonb_build_object('pushUrl', 'https://fpmdyylujdjkwjbyxpxy.supabase.co/functions/v1/bill-push')

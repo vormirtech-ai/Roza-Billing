@@ -948,7 +948,7 @@ function viewSettings(v) {
       <div class="row wrap"><button class="btn sm" type="button" id="greset">Reset to default</button><button class="btn sm gold" type="button" id="gtest">${I.ai} Save &amp; test AI</button></div>
       <div class="small" id="gout" style="margin-top:8px"></div></div>
     <div class="card pad sec"><h3 style="margin-top:0">Logins</h3><div id="logins" class="list"><div class="li mute">Loading…</div></div>
-      <p class="small mute">Add a login in Supabase → Authentication → Users → Add user. Use an email like shopbilling@${LOGIN_DOMAIN}; then the username on the sign-in screen is just “shopbilling”. New logins start as Shop.</p></div>
+      <p class="small mute">Add a login in Supabase → Authentication → Users → Add user. Use an email like shopbilling@${LOGIN_DOMAIN}; then the username on the sign-in screen is just “shopbilling”. New logins start as Shop. Use <b>Password</b> to set a new password for any login.</p></div>
     <div class="card pad sec"><h3 style="margin-top:0">Backup</h3><button class="btn" type="button" id="bk">${I.dl} Download backup (JSON)</button></div>
     <div class="err hidden" id="sferr"></div>
     <div class="row sec"><button class="btn" type="button" id="so">${I.out} Sign out</button><button class="btn pri grow" type="submit">${I.check} Save settings</button></div>
@@ -1004,8 +1004,10 @@ async function loadLogins() {
   const { data, error } = await S.sb.from('profiles').select('*').order('created_at');
   if (!$('#logins')) return;
   if (error) { el.innerHTML = `<div class="li err">${esc(errMsg(error))}</div>`; return; }
-  el.innerHTML = data.map((p) => `<div class="li"><div class="grow"><input class="inp" data-name="${p.id}" value="${esc(p.name || '')}" aria-label="Name" style="min-height:40px"><div class="small mute">${esc(p.email)}</div></div>
-    <select class="inp" style="width:120px" data-role="${p.id}" ${p.id === S.user.id ? 'disabled' : ''}><option value="cashier" ${p.role === 'cashier' ? 'selected' : ''}>Shop</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Owner</option></select></div>`).join('');
+  el.innerHTML = data.map((p) => `<div class="li" style="flex-wrap:wrap"><div class="grow" style="flex:1 1 100%;min-width:0"><input class="inp" data-name="${p.id}" value="${esc(p.name || '')}" aria-label="Name" style="min-height:40px"><div class="small mute">${esc(p.email)}</div></div>
+    <select class="inp grow" style="min-width:0" data-role="${p.id}" ${p.id === S.user.id ? 'disabled' : ''}><option value="cashier" ${p.role === 'cashier' ? 'selected' : ''}>Shop</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Owner</option></select>
+    <button class="btn sm" type="button" data-pw="${p.id}">${I.edit} Password</button></div>`).join('');
+  $$('[data-pw]', el).forEach((b) => (b.onclick = () => { const p = data.find((x) => x.id === b.dataset.pw); if (p) changePassword(p); }));
   $$('[data-role]', el).forEach((s) => (s.onchange = async () => {
     const { error: e } = await S.sb.from('profiles').update({ role: s.value }).eq('id', s.dataset.role);
     toast(e ? errMsg(e) : 'Role changed', { err: !!e });
@@ -1014,6 +1016,47 @@ async function loadLogins() {
     const { error: e } = await S.sb.from('profiles').update({ name: i.value.trim() }).eq('id', i.dataset.name);
     toast(e ? errMsg(e) : 'Name saved', { err: !!e });
   }));
+}
+// Owner sets a new password for any login (their own too). The set-password Edge Function
+// checks on the server that the caller is the owner, then changes it with the server key.
+const pwUrl = () => S.cfg.url.replace(/\/+$/, '') + '/functions/v1/set-password';
+function changePassword(p) {
+  const self = p.id === S.user.id;
+  const who = p.name || p.email;
+  const s = sheet(`Password: ${who}`, `<form id="pwf" autocomplete="off">
+    <p class="small mute" style="margin-top:0">${esc(p.email)} · ${p.role === 'admin' ? 'Owner' : 'Shop'}${self ? ' · this is you' : ''}</p>
+    <label class="fld"><span>New password</span><input class="inp" id="pw1" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+    <label class="fld"><span>Type it again</span><input class="inp" id="pw2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+    <label class="switch"><input type="checkbox" id="pwshow"><span>Show password</span></label>
+    <label class="switch"><input type="checkbox" id="pwout" checked><span>${self ? 'Sign me out on my other devices' : 'Sign this login out on all devices'}</span></label>
+    <p class="small mute">At least 8 characters. ${self ? 'You stay signed in on this device.' : 'Tell the new password to whoever uses this login.'}</p>
+    <div class="err hidden" id="pwerr" role="alert"></div>
+    <button class="btn pri" style="width:100%" type="submit" id="pwgo">${I.check} Change password</button></form>`);
+  const f = $('#pwf', s.el), err = $('#pwerr', s.el), go = $('#pwgo', s.el);
+  const show = (m) => { err.textContent = m; err.classList.remove('hidden'); };
+  $('#pwshow', s.el).onchange = (e) => { $$('#pw1,#pw2', s.el).forEach((i) => (i.type = e.target.checked ? 'text' : 'password')); };
+  setTimeout(() => $('#pw1', s.el).focus(), 50);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); err.classList.add('hidden');
+    const a = $('#pw1', s.el).value, b = $('#pw2', s.el).value;
+    if (a.length < 8) return show('The password must have at least 8 characters.');
+    if (a !== b) return show('The two passwords are not the same.');
+    if (a.trim() !== a) return show('The password cannot start or end with a space.');
+    go.disabled = true; go.textContent = 'Changing…';
+    try {
+      const { data } = await S.sb.auth.getSession();
+      const r = await fetch(pwUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: S.cfg.key, Authorization: 'Bearer ' + (data.session && data.session.access_token) },
+        body: JSON.stringify({ user_id: p.id, password: a, signout: $('#pwout', s.el).checked }) });
+      let out = {}; try { out = await r.json(); } catch (_) { /* not JSON */ }
+      if (r.status === 404 && !out.error) throw new Error('The password service is not set up yet (set-password function missing in Supabase).');
+      if (!r.ok || !out.ok) throw new Error(out.error || `Could not change the password (error ${r.status}).`);
+      s.close();
+      toast(`Password changed for ${who}` + (out.signedOut ? ` · signed out on ${out.signedOut} device${out.signedOut > 1 ? 's' : ''}` : '') + (out.warning ? ` · ${out.warning}` : ''), { err: !!out.warning });
+    } catch (x) {
+      show(x instanceof TypeError ? 'No internet connection. Try again.' : errMsg(x));
+      go.disabled = false; go.innerHTML = `${I.check} Change password`;
+    }
+  };
 }
 async function backup() {
   try {

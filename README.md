@@ -13,6 +13,8 @@ A phone-first billing app for the Roza Perfumes counter: products in three categ
 | Shop Admin (owner) | `shopadmin` (= `shopadmin@rozaperfumes.app`) | everything: bills, settle, edit, delete, products, reports, settings, AI, notifications |
 | Shop Billing (counter) | `shopbilling` (= `shopbilling@rozaperfumes.app`) | new bills at the owner's prices, view and re-share history, AI |
 
+The owner can set a new password for any login (shop or owner, their own too) in **Settings → Logins → Password**.
+
 The shop login can change price or give a discount only if the owner turns on **Settings → Shop login can change price and discount** (off by default).
 
 ## Repository
@@ -25,6 +27,8 @@ supabase/003-products.sql  the 52 products from the shop list
 supabase/004-categories.sql  categories for existing products and old bill lines
 supabase/setup-all.sql     001-004 joined into one file for the SQL Editor (made by tools/make_setup_all.py)
 supabase/functions/bill-push/index.ts   Web Push Edge Function
+supabase/functions/set-password/index.ts   owner changes any login's password
+supabase/005-passwords.sql  lets set-password sign a login out on other devices
 supabase/ai-master-prompt.txt           default AI master prompt (copied into web/ai-prompt.js)
 tools/                     products.tsv + scripts that generate 003-products.sql and web/ai-prompt.js
 test/                      local tests (not deployed)
@@ -54,6 +58,9 @@ test/                      local tests (not deployed)
 - Check: open `https://YOUR-PROJECT-REF.supabase.co/functions/v1/bill-push` in a browser. It should show `{"publicKey":"B..."}`.
 - No secrets to set: the function makes its own VAPID keys on first use and keeps them in `app_secrets`, which no login can read.
 - The app fills in the function URL (`settings.pushUrl`) by itself the first time the owner signs in.
+
+### 2b. Password function (`set-password`)
+Same way as `bill-push`: deploy `supabase/functions/set-password/index.ts` with **Verify JWT off** (the function itself checks that the caller is the owner). Then the owner can use **Settings → Logins → Password** to set a new password for any login, their own included, and optionally sign that login out on other devices.
 
 ### 3. App config
 Edit `web/config.js` with **Project Settings → API**: the Project URL and the **publishable / anon** key (never the service or secret key). Then bump the `?v=` numbers on the script tags in `web/index.html` so phones load the new files.
