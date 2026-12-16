@@ -66,6 +66,7 @@ create table if not exists public.bills (
   admin_seen   boolean not null default false,
   edited_at    timestamptz
 );
+alter table public.bills add column if not exists wa text;  -- customer WhatsApp number (phone = calling number)
 create index if not exists bills_created_at_idx on public.bills (created_at desc);
 create index if not exists bills_unseen_idx on public.bills (admin_seen) where not admin_seen;
 
@@ -81,6 +82,7 @@ update public.settings set data = jsonb_build_object(
   'prefix','RZ-',
   'sizes', '[6,12]'::jsonb,
   'cc',    '91',
+  'cats',  '["Perfume","Attar","Essential Oil"]'::jsonb,
   'footer','Thank you for shopping with Roza Perfumes!',
   'waapp', '',
   'pays',  '["Cash","UPI","Card"]'::jsonb,
@@ -143,6 +145,7 @@ declare
   pr       numeric;
   v_sub    numeric := 0;
   dv       numeric;
+  pcat     text;
 begin
   select data into s from public.settings where id = 1;
   s := coalesce(s, '{}'::jsonb);
@@ -167,7 +170,7 @@ begin
     new.gst_pct := old.gst_pct;
     if new.items is distinct from old.items or new.disc_type is distinct from old.disc_type
        or new.disc_val is distinct from old.disc_val or new.cust is distinct from old.cust
-       or new.phone is distinct from old.phone then
+       or new.phone is distinct from old.phone or new.wa is distinct from old.wa then
       new.edited_at := now();
     end if;
     if new.status = 'settled' and old.status <> 'settled' then
@@ -197,8 +200,13 @@ begin
       it := it || jsonb_build_object('name', prod.name);
     end if;
     if pr < 0 then raise exception 'Price cannot be negative'; end if;
+    pcat := null;
+    if coalesce(it->>'pid', '') ~ '^[0-9a-fA-F-]{36}$' then
+      select category into pcat from public.products where id = (it->>'pid')::uuid;
+    end if;
     newitems := newitems || jsonb_build_object(
-      'pid', it->'pid', 'name', it->>'name', 'ml', (it->>'ml')::numeric, 'qty', q, 'price', pr);
+      'pid', it->'pid', 'name', it->>'name', 'ml', (it->>'ml')::numeric, 'qty', q, 'price', pr,
+      'cat', coalesce(nullif(pcat, ''), nullif(it->>'cat', ''), 'Perfume'));
     v_sub := v_sub + q * pr;
   end loop;
   new.items := newitems;

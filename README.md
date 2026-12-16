@@ -1,6 +1,6 @@
 # Roza Perfumes — Billing app
 
-A phone-first billing app for the Roza Perfumes counter: products and prices, bills shared on WhatsApp or as an image, bill history, settling payments, reports, AI help (Google Gemini), and a push notification on the owner's phone for every new bill.
+A phone-first billing app for the Roza Perfumes counter: products in three categories (**Perfume, Attar, Essential Oil**) with prices, bills shared on WhatsApp or as an image, bill history, settling payments, reports, AI help (Google Gemini), and a push notification on the owner's phone for every new bill.
 
 - **Front end:** static web app in `web/` (plain HTML/CSS/JS, no build step), installable to the home screen (PWA), hosted on GitHub Pages.
 - **Database and logins:** Supabase (Postgres, Auth, Realtime, Row Level Security, one Edge Function).
@@ -22,6 +22,8 @@ web/                       the app (index.html, app.js, config.js, sw.js, manife
 supabase/001-setup.sql     tables, bill trigger, RLS, grants, realtime
 supabase/002-push.sql      push tables + trigger that calls the bill-push function
 supabase/003-products.sql  the 52 products from the shop list
+supabase/004-categories.sql  categories for existing products and old bill lines
+supabase/setup-all.sql     001-004 joined into one file for the SQL Editor (made by tools/make_setup_all.py)
 supabase/functions/bill-push/index.ts   Web Push Edge Function
 supabase/ai-master-prompt.txt           default AI master prompt (copied into web/ai-prompt.js)
 tools/                     products.tsv + scripts that generate 003-products.sql and web/ai-prompt.js
@@ -33,7 +35,7 @@ test/                      local tests (not deployed)
 
 ### 1. Supabase project
 1. Create a project at supabase.com (region: Mumbai `ap-south-1` is closest for India).
-2. **SQL Editor** → run, in this order: `supabase/001-setup.sql`, `supabase/002-push.sql`, `supabase/003-products.sql`. Each file can be run again safely.
+2. **SQL Editor** → paste and run `supabase/setup-all.sql` (or 001, 002, 003, 004 in that order). It can be run again safely; run it again after every update of this repo.
 3. **Authentication → Sign In / Providers → Email:** turn **off** "Allow new users to sign up". (Keep the Email provider itself on.) You may also turn off "Confirm email".
 4. **Authentication → Users → Add user → Create new user** (tick *Auto confirm user*):
    - your owner email, with a password you type yourself
@@ -87,6 +89,12 @@ The list had **names only, no prices**, so every product starts with 6 ml and 12
 
 To regenerate `003-products.sql` after editing `tools/products.tsv`: `python3 tools/make_products_sql.py`.
 
+## Categories and customer details
+
+- **Categories:** every product is a *Perfume*, *Attar* or *Essential Oil* (edit the list in **Settings → Product categories**). New bill and Products have category tabs; brand chips show the brands of the chosen category. Each bill line keeps its category, the bill and the WhatsApp message group lines by category, and **Reports → Sales by category** shows sales (after discount, before GST) and pieces per category. The CSV has a Category column.
+- **Customer:** name, phone number, and WhatsApp number. "WhatsApp on the same number" is on by default; turn it off to type a different WhatsApp number. **Send on WhatsApp** opens WhatsApp to that number with the bill text. History search finds bills by phone or WhatsApp number.
+- Essential oils are usually sold in other sizes (for example 10 ml, 30 ml): set them per product in Products → sizes.
+
 ## Defaults (change in Settings)
 
 Shop name *Roza Perfumes* · sizes 6 ml, 12 ml · currency ₹ · GST 0% · bill prefix `RZ-` · country code 91 · payment modes Cash, UPI, Card · footer "Thank you for shopping with Roza Perfumes!". Address, phone and GSTIN are empty until you fill them in.
@@ -98,7 +106,7 @@ Needs Postgres 16, Node 20+, a PostgREST binary, Playwright with Chromium, and (
 ```bash
 # a local Postgres on port 5433 with a database "roza", then:
 psql -h localhost -p 5433 -U postgres -d roza -f test/supabase-mimic.sql
-for f in supabase/001-setup.sql supabase/002-push.sql supabase/003-products.sql; do psql -h localhost -p 5433 -U postgres -d roza -f $f; done
+for f in supabase/001-setup.sql supabase/002-push.sql supabase/003-products.sql supabase/004-categories.sql; do psql -h localhost -p 5433 -U postgres -d roza -f $f; done
 cd test && npm install
 node sql-tests.mjs                                   # 39 database rule checks
 POSTGREST=/path/to/postgrest node e2e.mjs           # 54 browser checks, both logins, Gemini mocked

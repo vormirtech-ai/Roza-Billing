@@ -2,9 +2,9 @@
 import os
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF = 'fpmdyylujdjkwjbyxpxy'
-parts = ['-- Roza Perfumes billing: complete database setup in one file (001 + 002 + 003).',
+parts = ['-- Roza Perfumes billing: complete database setup in one file (001 + 002 + 003 + 004).',
          '-- Paste all of it into Supabase -> SQL Editor -> Run. Safe to run more than once.', '']
-for f in ['001-setup.sql', '002-push.sql', '003-products.sql']:
+for f in ['001-setup.sql', '002-push.sql', '003-products.sql', '004-categories.sql']:
     parts += [f'-- ===================================================== {f}', open(os.path.join(root, 'supabase', f), encoding='utf-8').read()]
 parts.append(f"""-- ===================================================== this project
 update public.settings set data = data || jsonb_build_object('pushUrl', 'https://{REF}.supabase.co/functions/v1/bill-push')

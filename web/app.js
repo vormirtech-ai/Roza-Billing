@@ -6,7 +6,7 @@ const LOGIN_DOMAIN = 'rozaperfumes.app';
 const APP_NAME = 'Roza Perfumes';
 const DEFAULTS = {
   shop: APP_NAME, addr: '', phone: '', gstin: '', gst: 0, prefix: 'RZ-', sizes: [6, 12], cc: '91',
-  footer: 'Thank you for shopping with Roza Perfumes!', waapp: '', pays: ['Cash', 'UPI', 'Card'],
+  footer: 'Thank you for shopping with Roza Perfumes!', waapp: '', pays: ['Cash', 'UPI', 'Card'], cats: ['Perfume', 'Attar', 'Essential Oil'],
   gkey: '', gmodel: 'gemini-flash-latest', gprompt: '', cashierPrice: false, notify: true, sound: true, pushUrl: ''
 };
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
@@ -65,12 +65,19 @@ const errMsg = (e) => {
 const S = {
   sb: null, cfg: null, user: null, me: null, isAdmin: false, set: { ...DEFAULTS }, products: [],
   cart: ls.get('rz_cart', null) || newCart(), editing: ls.get('rz_editing', null),
-  tab: 'bill', q: '', brand: '', unseen: 0, today: 0, pushOn: false,
+  tab: 'bill', q: '', brand: '', cat: '', unseen: 0, today: 0, pushOn: false,
   hist: { f: 'today', q: '', rows: [], from: 0, more: false },
   rep: { preset: 'today', from: '', to: '' },
   chat: ls.get('rz_chat', []), aiBusy: false, sold30: null, channel: null, booted: false
 };
-function newCart() { return { items: [], cust: '', phone: '', discType: 'amt', discVal: 0, pay: '' }; }
+function newCart() { return { items: [], cust: '', phone: '', wa: '', waSame: true, discType: 'amt', discVal: 0, pay: '' }; }
+// categories: the owner's list (Settings) plus any category a product already uses
+const catsList = () => { const base = (S.set.cats && S.set.cats.length ? S.set.cats : DEFAULTS.cats); return [...base, ...[...new Set(S.products.map((p) => p.category).filter(Boolean))].filter((c) => !base.includes(c)).sort()]; };
+const catOf = (p) => (p && p.category) || 'Perfume';
+const itemCat = (i) => i.cat || catOf(S.products.find((p) => p.id === i.pid));
+const custWa = (b) => b.wa || b.phone || '';
+// keep only the 10-digit mobile: strips spaces, +91 / 91 and a leading 0
+function tenDigits(v) { let d = String(v || '').replace(/\D/g, ''); const cc = String(S.set.cc || ''); if (d.length > 10 && cc && d.startsWith(cc)) d = d.slice(cc.length); if (d.length > 10 && d.startsWith('0')) d = d.replace(/^0+/, ''); return d.slice(0, 10); }
 const saveCart = () => { ls.set('rz_cart', S.cart); ls.set('rz_editing', S.editing); };
 const locked = () => !S.isAdmin && !S.set.cashierPrice;
 
@@ -256,7 +263,7 @@ function calc(items, discType, discVal, gstPct) {
 }
 
 // ------------------------------------------------------------------ NEW BILL
-function brands() { return [...new Set(S.products.filter((p) => p.active).map((p) => p.brand).filter(Boolean))].sort(); }
+function brands() { return [...new Set(S.products.filter((p) => p.active && (!S.cat || catOf(p) === S.cat)).map((p) => p.brand).filter(Boolean))].sort(); }
 function matches(p, q) {
   if (!q) return true;
   const hay = [p.name, p.brand, p.inspired, p.perfumer, p.family, p.top, p.heart, p.base, p.category].join(' ').toLowerCase();
@@ -266,13 +273,21 @@ function viewBill(v) {
   v.innerHTML = `<div class="bill-wrap"><section class="shelf">
     ${S.editing ? `<div class="editing">${I.edit}<span class="grow">Editing bill ${esc(S.editing.no)}</span><button class="btn sm" id="edcancel">Cancel edit</button></div>` : ''}
     <div class="search sec">${I.search}<input class="inp" id="q" type="search" placeholder="Search perfume, brand, original, notes" value="${esc(S.q)}" autocomplete="off"></div>
+    <div class="seg cats sec" id="cats"></div>
     <div class="chips" id="chips"></div>
     <div class="grid" id="grid"></div></section>
     <aside class="cart card pad" id="cart"></aside></div>
     <div class="sticky-tot" id="stot"></div>`;
   const ec = $('#edcancel'); if (ec) ec.onclick = () => { S.editing = null; S.cart = newCart(); S.cart.pay = S.set.pays[0]; saveCart(); go('bill'); };
   $('#q').oninput = debounce((e) => { S.q = e.target.value.trim(); renderGrid(); }, 120);
-  renderChips(); renderGrid(); renderCart();
+  renderCats(); renderChips(); renderGrid(); renderCart();
+}
+function renderCats() {
+  const el = $('#cats'); if (!el) return;
+  const act = S.products.filter((p) => p.active);
+  el.innerHTML = [['', 'All', act.length], ...catsList().map((c) => [c, c, act.filter((p) => catOf(p) === c).length])]
+    .map(([k, l, n]) => `<button data-c="${esc(k)}" class="${S.cat === k ? 'on' : ''}">${esc(l)} <small>${n}</small></button>`).join('');
+  $$('button', el).forEach((b) => (b.onclick = () => { S.cat = b.dataset.c; S.brand = ''; renderCats(); renderChips(); renderGrid(); }));
 }
 function renderChips() {
   const el = $('#chips'); if (!el) return;
@@ -287,10 +302,10 @@ function priceLine(p) {
 }
 function renderGrid() {
   const el = $('#grid'); if (!el) return;
-  const list = S.products.filter((p) => p.active && (!S.brand || p.brand === S.brand) && matches(p, S.q));
+  const list = S.products.filter((p) => p.active && (!S.cat || catOf(p) === S.cat) && (!S.brand || p.brand === S.brand) && matches(p, S.q));
   if (!list.length) { el.innerHTML = `<div class="empty" style="grid-column:1/-1">${I.search}<div>No products found${S.q ? ` for “${esc(S.q)}”` : ''}.</div></div>`; return; }
   el.innerHTML = list.map((p) => `<button class="pc ${hasPrice(p) ? '' : 'np'}" data-id="${p.id}">
-    <b>${esc(p.name)}</b>${p.inspired ? `<span class="insp">Inspired by ${esc(p.inspired)}</span>` : (p.brand ? `<span class="insp">${esc(p.brand)}</span>` : '')}
+    <span class="ctag">${esc(catOf(p))}</span><b>${esc(p.name)}</b>${p.inspired ? `<span class="insp">Inspired by ${esc(p.inspired)}</span>` : (p.brand ? `<span class="insp">${esc(p.brand)}</span>` : '')}
     <span class="pr">${priceLine(p)}</span></button>`).join('');
   $$('.pc', el).forEach((b) => (b.onclick = () => openProductSheet(S.products.find((p) => p.id === b.dataset.id))));
 }
@@ -327,7 +342,7 @@ function openProductSheet(p) {
   add.onclick = () => {
     const price = lock ? sel.price : r2(pr.value);
     if (!(price > 0)) { const e = $('#perr', s.el); e.textContent = 'Enter a price for this size.'; e.classList.remove('hidden'); return; }
-    addToCart({ pid: p.id, name: p.name, ml: sel.ml, qty, price });
+    addToCart({ pid: p.id, name: p.name, cat: catOf(p), ml: sel.ml, qty, price });
     s.close(); toast(`Added ${p.name} ${sel.ml} ml ×${qty}`);
   };
   sync();
@@ -349,7 +364,7 @@ function renderCart() {
   const gstPct = S.editing ? S.editing.gst_pct : S.set.gst;
   const n = c.items.reduce((a, i) => a + i.qty, 0);
   el.innerHTML = `<h2 style="margin-top:0">${S.editing ? 'Edit bill ' + esc(S.editing.no) : 'Bill'}</h2>
-    ${c.items.length ? `<div id="lines">${c.items.map((i, k) => `<div class="ln"><div class="grow"><b>${esc(i.name)}</b><div class="small mute">${i.ml} ml · ${inr(i.price)}</div></div>
+    ${c.items.length ? `<div id="lines">${c.items.map((i, k) => `<div class="ln"><div class="grow"><b>${esc(i.name)}</b><div class="small mute">${esc(itemCat(i))} · ${i.ml} ml · ${inr(i.price)}</div></div>
       <div class="qty"><button data-m="${k}" aria-label="Less">${I.minus}</button><span>${i.qty}</span><button data-p="${k}" aria-label="More">${I.plus}</button></div>
       <div style="min-width:64px" class="right"><b>${inr(i.qty * i.price)}</b></div>
       <button class="ibtn" data-r="${k}" aria-label="Remove" style="color:var(--rose)">${I.x}</button></div>`).join('')}</div>`
@@ -357,8 +372,11 @@ function renderCart() {
     ${lock ? '' : `<div class="fld" style="margin-top:12px"><span>Discount</span><div class="row"><div class="seg" style="width:110px"><button data-dt="amt" class="${c.discType === 'amt' ? 'on' : ''}">₹</button><button data-dt="pct" class="${c.discType === 'pct' ? 'on' : ''}">%</button></div>
       <input class="inp grow" id="dv" type="number" inputmode="decimal" min="0" value="${c.discVal || ''}" placeholder="0"></div></div>`}
     <div class="fld" style="margin-top:12px"><span>Payment</span><div class="seg" id="pays">${S.set.pays.map((p) => `<button data-pay="${esc(p)}" class="${c.pay === p ? 'on' : ''}">${esc(p)}</button>`).join('')}</div></div>
+    <div class="cust-box"><div class="small mute" style="margin-bottom:6px">Customer details</div>
     <label class="fld"><span>Customer name</span><input class="inp" id="cust" value="${esc(c.cust)}" autocomplete="off" placeholder="Optional"></label>
-    <label class="fld"><span>WhatsApp number</span><input class="inp" id="phone" type="tel" inputmode="numeric" value="${esc(c.phone)}" placeholder="10-digit mobile (optional)"></label>
+    <label class="fld"><span>Phone number</span><input class="inp" id="phone" type="tel" inputmode="numeric" value="${esc(c.phone)}" placeholder="10-digit mobile (optional)"></label>
+    <label class="switch" style="margin:-2px 0 8px"><input type="checkbox" id="wasame" ${c.waSame !== false ? 'checked' : ''}><span>WhatsApp on the same number</span></label>
+    <label class="fld ${c.waSame !== false ? 'hidden' : ''}" id="wafld"><span>WhatsApp number (bill is sent here)</span><input class="inp" id="wa" type="tel" inputmode="numeric" value="${esc(c.wa)}" placeholder="10-digit WhatsApp number"></label></div>
     <div id="tots">${totalsHtml(t, gstPct)}</div>
     <div class="err hidden" id="serr" role="alert"></div>
     <button class="btn gold block" id="save" ${c.items.length ? '' : 'disabled'} style="margin-top:10px">${I.check} ${S.editing ? 'Save changes' : 'Save & share bill'}</button>
@@ -370,12 +388,9 @@ function renderCart() {
   $$('[data-pay]', el).forEach((b) => (b.onclick = () => { c.pay = b.dataset.pay; saveCart(); $$('[data-pay]', el).forEach((x) => x.classList.toggle('on', x === b)); }));
   const dv = $('#dv', el); if (dv) dv.oninput = () => { c.discVal = num(dv.value); saveCart(); updTotals(); };
   $('#cust', el).oninput = (e) => { c.cust = e.target.value; saveCart(); };
-  $('#phone', el).oninput = (e) => {
-    let d = e.target.value.replace(/\D/g, ''); const cc = String(S.set.cc || '');
-    if (d.length > 10 && cc && d.startsWith(cc)) d = d.slice(cc.length);
-    if (d.length > 10 && d.startsWith('0')) d = d.replace(/^0+/, '');
-    e.target.value = c.phone = d.slice(0, 10); saveCart();
-  };
+  $('#phone', el).oninput = (e) => { e.target.value = c.phone = tenDigits(e.target.value); saveCart(); };
+  $('#wa', el).oninput = (e) => { e.target.value = c.wa = tenDigits(e.target.value); saveCart(); };
+  $('#wasame', el).onchange = (e) => { c.waSame = e.target.checked; $('#wafld', el).classList.toggle('hidden', c.waSame); if (!c.waSame) $('#wa', el).focus(); saveCart(); };
   $('#save', el).onclick = saveBill;
   const clr = $('#clr', el); if (clr) clr.onclick = async () => { if (await ask('Remove all items from this bill?', 'Clear')) { S.cart = newCart(); S.cart.pay = S.set.pays[0]; S.editing = null; saveCart(); go('bill'); } };
   const stot = $('#stot');
@@ -401,10 +416,13 @@ async function saveBill() {
   const c = S.cart, err = $('#serr');
   const show = (m) => { if (err) { err.textContent = m; err.classList.remove('hidden'); } toast(m, { err: true }); };
   if (!c.items.length) return show('Add at least one item.');
-  if (c.phone && c.phone.length !== 10) return show('WhatsApp number must have 10 digits.');
+  if (c.phone && c.phone.length !== 10) return show('Phone number must have 10 digits.');
+  const waNo = c.waSame !== false ? c.phone : c.wa;
+  if (waNo && waNo.length !== 10) return show('WhatsApp number must have 10 digits.');
+  const cc = String(S.set.cc || '');
   const row = {
-    cust: c.cust.trim() || null, phone: c.phone ? String(S.set.cc || '') + c.phone : null,
-    items: c.items.map((i) => ({ pid: i.pid, name: i.name, ml: i.ml, qty: i.qty, price: i.price })),
+    cust: c.cust.trim() || null, phone: c.phone ? cc + c.phone : null, wa: waNo ? cc + waNo : null,
+    items: c.items.map((i) => ({ pid: i.pid, name: i.name, cat: itemCat(i), ml: i.ml, qty: i.qty, price: i.price })),
     disc_type: c.discType, disc_val: locked() ? 0 : num(c.discVal), pay: c.pay || S.set.pays[0]
   };
   saving = true; $$('#save,#ssave').forEach((b) => (b.disabled = true));
@@ -430,8 +448,9 @@ function billText(b) {
   L.push(`Bill: *${b.no}*`);
   L.push(`Date: ${fmtDate(b.created_at)}`);
   if (b.cust) L.push(`Customer: ${b.cust}`);
+  if (b.phone) L.push(`Phone: +${b.phone}`);
   L.push('--------------------');
-  b.items.forEach((i) => L.push(`${i.name} ${i.ml} ml × ${i.qty} = ${inr(i.qty * i.price)}`));
+  catGroups(b.items).forEach(([cat, its]) => { L.push(`_${cat}_`); its.forEach((i) => L.push(`${i.name} ${i.ml} ml × ${i.qty} = ${inr(i.qty * i.price)}`)); });
   L.push('--------------------');
   L.push(`Subtotal: ${inr(b.sub)}`);
   if (num(b.disc)) L.push(`Discount: −${inr(b.disc)}`);
@@ -443,13 +462,20 @@ function billText(b) {
   if (S.set.waapp) L.push(`WhatsApp us: ${S.set.waapp}`);
   return L.join('\n');
 }
+// bill lines grouped by category, in the order of the category list
+function catGroups(items) {
+  const order = catsList(), m = new Map();
+  items.forEach((i) => { const c = itemCat(i); if (!m.has(c)) m.set(c, []); m.get(c).push(i); });
+  return [...m.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
+}
+const custLine = (b) => [b.cust, b.phone && 'Ph +' + b.phone, b.wa && b.wa !== b.phone && 'WhatsApp +' + b.wa].filter(Boolean).join(' · ');
 function receiptHtml(b) {
   const st = b.status === 'settled' ? '<span class="tag ok">Settled</span>' : '<span class="tag warn">Unsettled</span>';
   return `<div class="rcpt" id="rcpt"><div class="rh"><img src="logo.png" alt=""><b>${esc(S.set.shop || APP_NAME)}</b>
     ${S.set.addr ? `<div class="small">${esc(S.set.addr)}</div>` : ''}${S.set.phone ? `<div class="small">Ph: ${esc(S.set.phone)}</div>` : ''}${S.set.gstin ? `<div class="small">GSTIN: ${esc(S.set.gstin)}</div>` : ''}</div>
     <div class="row small"><div class="grow">Bill <b>${esc(b.no)}</b><br>${fmtDate(b.created_at)}</div><div class="right">${st}${b.cashier_name ? `<br><span class="mute">by ${esc(b.cashier_name)}</span>` : ''}</div></div>
-    ${b.cust || b.phone ? `<div class="small" style="margin-top:6px">Customer: <b>${esc(b.cust || '')}</b> ${b.phone ? '· +' + esc(b.phone) : ''}</div>` : ''}
-    <table style="margin-top:8px"><tbody>${b.items.map((i) => `<tr><td>${esc(i.name)}<div class="small mute">${i.ml} ml · ${i.qty} × ${inr(i.price)}</div></td><td class="right"><b>${inr(i.qty * i.price)}</b></td></tr>`).join('')}</tbody></table>
+    ${custLine(b) ? `<div class="small" style="margin-top:6px">Customer: <b>${esc(custLine(b))}</b></div>` : ''}
+    <table style="margin-top:8px"><tbody>${catGroups(b.items).map(([cat, its]) => `<tr><td colspan="2" class="cat-h">${esc(cat)}</td></tr>` + its.map((i) => `<tr><td>${esc(i.name)}<div class="small mute">${i.ml} ml · ${i.qty} × ${inr(i.price)}</div></td><td class="right"><b>${inr(i.qty * i.price)}</b></td></tr>`).join('')).join('')}</tbody></table>
     <div style="border-top:1px dashed #cfc4ad;margin-top:8px;padding-top:6px">
       <div class="tot"><span>Subtotal</span><span>${inr(b.sub)}</span></div>
       ${num(b.disc) ? `<div class="tot"><span>Discount</span><span>−${inr(b.disc)}</span></div>` : ''}
@@ -473,7 +499,7 @@ async function openBill(bOrId) {
   }
   const s = sheet(`Bill ${b.no}`, `${receiptHtml(b)}
     <div class="acts">
-      <button class="btn wa full" data-a="wa">${I.wa} Send on WhatsApp</button>
+      <button class="btn wa full" data-a="wa">${I.wa} Send on WhatsApp${custWa(b) ? ' to +' + esc(custWa(b)) : ''}</button>
       <button class="btn" data-a="img">${I.share} Share bill image</button>
       <button class="btn" data-a="copy">${I.copy} Copy bill text</button>
       ${S.isAdmin ? `${b.status !== 'settled' ? `<button class="btn ok" data-a="settle">${I.check} Settle</button>` : ''}
@@ -485,7 +511,7 @@ async function openBill(bOrId) {
     const a = e.target.closest('[data-a]'); if (!a) return;
     const act = a.dataset.a;
     if (act === 'wa') {
-      const url = `https://wa.me/${b.phone ? b.phone.replace(/\D/g, '') : ''}?text=${encodeURIComponent(billText(b))}`;
+      const url = `https://wa.me/${custWa(b).replace(/\D/g, '')}?text=${encodeURIComponent(billText(b))}`;
       window.open(url, '_blank');
     } else if (act === 'copy') {
       try { await navigator.clipboard.writeText(billText(b)); toast('Bill text copied'); } catch (_) { toast('Could not copy on this phone', { err: true }); }
@@ -514,12 +540,12 @@ async function drawReceipt(b) {
   [S.set.addr, S.set.phone && 'Ph: ' + S.set.phone, S.set.gstin && 'GSTIN: ' + S.set.gstin].filter(Boolean).forEach((x) => wrap(x, F(400, 15), W - 2 * P).forEach((l) => add({ t: 'c', s: l, f: F(400, 15), h: 21, c: '#555' })));
   add({ t: 'rule', h: 22 });
   add({ t: 'lr', l: 'Bill ' + b.no, r: fmtDate(b.created_at), f: F(700, 16), h: 24 });
-  if (b.cust || b.phone) add({ t: 'l', s: 'Customer: ' + [b.cust, b.phone && '+' + b.phone].filter(Boolean).join(' · '), f: F(400, 15), h: 22 });
+  if (custLine(b)) wrap('Customer: ' + custLine(b), F(400, 15), W - 2 * P).forEach((l) => add({ t: 'l', s: l, f: F(400, 15), h: 22 }));
   add({ t: 'rule', h: 22 });
-  b.items.forEach((i) => {
+  catGroups(b.items).forEach(([cat, its]) => { add({ t: 'l', s: cat.toUpperCase(), f: F(700, 13), h: 22, c: '#9a7a35' }); its.forEach((i) => {
     wrap(i.name, F(600, 16), W - 2 * P - 130).forEach((l, k) => add({ t: 'lr', l, r: k === 0 ? inr(i.qty * i.price) : '', f: F(600, 16), h: 22 }));
     add({ t: 'l', s: `${i.ml} ml · ${i.qty} × ${inr(i.price)}`, f: F(400, 14), h: 24, c: '#666' });
-  });
+  }); });
   add({ t: 'rule', h: 22 });
   add({ t: 'lr', l: 'Subtotal', r: inr(b.sub), f: F(400, 16), h: 24 });
   if (num(b.disc)) add({ t: 'lr', l: 'Discount', r: '−' + inr(b.disc), f: F(400, 16), h: 24 });
@@ -581,7 +607,8 @@ function openSettle(b) {
 }
 function editBill(b) {
   S.editing = { id: b.id, no: b.no, gst_pct: num(b.gst_pct) };
-  S.cart = { items: b.items.map((i) => ({ pid: i.pid, name: i.name, ml: num(i.ml), qty: num(i.qty), price: num(i.price) })), cust: b.cust || '', phone: (b.phone || '').slice(-10), discType: b.disc_type || 'amt', discVal: num(b.disc_val), pay: b.pay || S.set.pays[0] };
+  const ph = (b.phone || '').slice(-10), wa = (b.wa || '').slice(-10);
+  S.cart = { items: b.items.map((i) => ({ pid: i.pid, name: i.name, cat: itemCat(i), ml: num(i.ml), qty: num(i.qty), price: num(i.price) })), cust: b.cust || '', phone: ph, wa, waSame: !wa || wa === ph, discType: b.disc_type || 'amt', discVal: num(b.disc_val), pay: b.pay || S.set.pays[0] };
   saveCart(); go('bill');
 }
 
@@ -589,7 +616,7 @@ function editBill(b) {
 function viewHistory(v) {
   const H = S.hist;
   v.innerHTML = `<h2>Bill history</h2>
-    <div class="search sec">${I.search}<input class="inp" id="hq" type="search" placeholder="Bill no, customer or phone" value="${esc(H.q)}"></div>
+    <div class="search sec">${I.search}<input class="inp" id="hq" type="search" placeholder="Bill no, customer, phone or WhatsApp" value="${esc(H.q)}"></div>
     <div class="chips" id="hf">${[['today', 'Today'], ['month', 'This month'], ['all', 'All'], ['unsettled', 'Unsettled']].map(([k, l]) => `<button class="chip ${H.f === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
     <div id="hlist"></div><div id="hmore" style="margin-top:12px"></div>`;
   $('#hq').oninput = debounce((e) => { H.q = e.target.value.trim(); loadHistory(true); }, 300);
@@ -603,7 +630,7 @@ async function loadHistory(reset) {
   if (H.f === 'today') q = q.gte('created_at', startOfDay().toISOString());
   if (H.f === 'month') { const d = startOfDay(); d.setDate(1); q = q.gte('created_at', d.toISOString()); }
   if (H.f === 'unsettled') q = q.eq('status', 'unsettled');
-  if (H.q) { const s = H.q.replace(/[^\p{L}\p{N} @.+-]/gu, ' ').trim(); if (s) q = q.or(`no.ilike.*${s}*,cust.ilike.*${s}*,phone.ilike.*${s}*`); }
+  if (H.q) { const s = H.q.replace(/[^\p{L}\p{N} @.+-]/gu, ' ').trim(); if (s) q = q.or(`no.ilike.*${s}*,cust.ilike.*${s}*,phone.ilike.*${s}*,wa.ilike.*${s}*`); }
   const { data, error } = await q;
   if (!$('#hlist')) return;
   if (error) { el.innerHTML = `<div class="err">${esc(errMsg(error))}</div>`; return; }
@@ -623,7 +650,7 @@ function renderHistory() {
 }
 
 // ------------------------------------------------------------------ PRODUCTS (admin)
-const P = { q: '', brand: '' };
+const P = { q: '', brand: '', cat: '' };
 function viewProducts(v) {
   const np = S.products.filter((p) => !hasPrice(p)).length;
   v.innerHTML = `<h2>Products <span class="mute small" style="font-family:var(--body)">${S.products.length}</span></h2>
@@ -640,17 +667,19 @@ function viewProducts(v) {
 }
 function renderPChips() {
   const el = $('#pchips'); if (!el) return;
-  const bs = [...new Set(S.products.map((p) => p.brand).filter(Boolean))].sort();
-  el.innerHTML = [['', 'All'], ...bs.map((b) => [b, b])].map(([k, l]) => `<button class="chip ${P.brand === k ? 'on' : ''}" data-b="${esc(k)}">${esc(l)}</button>`).join('');
+  const bs = [...new Set(S.products.filter((p) => !P.cat || catOf(p) === P.cat).map((p) => p.brand).filter(Boolean))].sort();
+  el.innerHTML = `<div class="seg cats sec">${[['', 'All', S.products.length], ...catsList().map((c) => [c, c, S.products.filter((p) => catOf(p) === c).length])].map(([k, l, n]) => `<button data-c="${esc(k)}" class="${P.cat === k ? 'on' : ''}">${esc(l)} <small>${n}</small></button>`).join('')}</div>
+    <div class="chips">${[['', 'All brands'], ...bs.map((b) => [b, b])].map(([k, l]) => `<button class="chip ${P.brand === k ? 'on' : ''}" data-b="${esc(k)}">${esc(l)}</button>`).join('')}</div>`;
+  $$('[data-c]', el).forEach((c) => (c.onclick = () => { P.cat = c.dataset.c; P.brand = ''; renderPChips(); renderPList(); }));
   $$('.chip', el).forEach((c) => (c.onclick = () => { P.brand = c.dataset.b; renderPChips(); renderPList(); }));
 }
 function renderPList() {
   const el = $('#plist'); if (!el) return;
-  const list = S.products.filter((p) => (!P.brand || p.brand === P.brand) && matches(p, P.q));
+  const list = S.products.filter((p) => (!P.cat || catOf(p) === P.cat) && (!P.brand || p.brand === P.brand) && matches(p, P.q));
   if (!list.length) { el.innerHTML = `<div class="empty">${I.prod}<div>No products.</div></div>`; return; }
   el.innerHTML = `<div class="list">${list.map((p) => `<div class="li click" data-id="${p.id}"><div class="grow"><b>${esc(p.name)}</b>
     ${p.active ? '' : ' <span class="tag">Hidden</span>'}${p.ai ? ' <span class="tag warn">AI · check</span>' : ''}
-    <div class="small mute">${esc([p.brand, p.inspired && 'inspired by ' + p.inspired].filter(Boolean).join(' · '))}</div>
+    <div class="small mute">${esc([catOf(p), p.brand, p.inspired && 'inspired by ' + p.inspired].filter(Boolean).join(' · '))}</div>
     <div class="small">${hasPrice(p) ? sizeSort(p.sizes).map((s) => `${s.ml} ml ${s.price > 0 ? inr(s.price) : '—'}`).join(' · ') : '<span class="np-t">Price not set</span>'}</div></div>
     <span class="mute">${I.edit}</span></div>`).join('')}</div>`;
   $$('.li', el).forEach((r) => (r.onclick = () => editProduct(S.products.find((p) => p.id === r.dataset.id))));
@@ -673,11 +702,11 @@ function readSizes(root) {
 const PF = [['name', 'Name *'], ['brand', 'Brand / group'], ['category', 'Category'], ['inspired', 'Inspired by (original)'], ['perfumer', 'Perfumer / maker'],
   ['gender', 'Gender'], ['family', 'Fragrance family'], ['top', 'Top notes'], ['heart', 'Heart notes'], ['base', 'Base notes'], ['description', 'Description'], ['best_for', 'Best for'], ['longevity', 'Longevity']];
 function editProduct(p) {
-  const isNew = !p; p = p || { name: '', sizes: [], active: true, ai: false, category: 'Perfume oil' };
+  const isNew = !p; p = p || { name: '', sizes: [], active: true, ai: false, category: S.tab === 'products' && P.cat ? P.cat : 'Perfume' };
   const bl = [...new Set(S.products.map((x) => x.brand).filter(Boolean))];
   const s = sheet(isNew ? 'Add product' : 'Edit product', `<form id="pf">
     <div class="err hidden" id="pferr"></div>
-    ${PF.slice(0, 5).map(([k, l]) => `<label class="fld"><span>${l}</span><input class="inp" name="${k}" value="${esc(p[k] || '')}" ${k === 'brand' ? 'list="brl"' : ''} ${k === 'name' ? 'required' : ''}></label>`).join('')}
+    ${PF.slice(0, 5).map(([k, l]) => k === 'category' ? `<label class="fld"><span>Category *</span><select class="inp" name="category">${[...new Set([...catsList(), catOf(p)])].map((c) => `<option ${catOf(p) === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : `<label class="fld"><span>${l}</span><input class="inp" name="${k}" value="${esc(p[k] || '')}" ${k === 'brand' ? 'list="brl"' : ''} ${k === 'name' ? 'required' : ''}></label>`).join('')}
     <datalist id="brl">${bl.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
     <h3>Sizes and prices</h3>${sizesEditor(sizeSort(p.sizes))}
     ${isNew ? '' : `<div class="fld" style="margin-top:12px"><span>Apply these sizes &amp; prices to</span><div class="row wrap">
@@ -769,7 +798,7 @@ function bulkPrices(preset) {
 function upsertLocal(p) { const i = S.products.findIndex((x) => x.id === p.id); if (i >= 0) S.products[i] = p; else S.products.push(p); S.products.sort((a, b) => a.name.localeCompare(b.name)); }
 function refreshProductViews() {
   if (S.tab === 'products') { const y = window.scrollY; go('products'); window.scrollTo(0, y); }
-  if (S.tab === 'bill') { renderChips(); renderGrid(); }
+  if (S.tab === 'bill') { renderCats(); renderChips(); renderGrid(); }
 }
 
 // ------------------------------------------------------------------ REPORTS (admin)
@@ -820,19 +849,23 @@ async function runReport() {
   const sum = (f) => r2(bills.reduce((a, b) => a + f(b), 0));
   const sales = sum((b) => num(b.total)), n = bills.length, items = sum((b) => b.items.reduce((a, i) => a + num(i.qty), 0));
   const uns = sum((b) => (b.status === 'unsettled' ? num(b.total) : 0)), disc = sum((b) => num(b.disc));
-  const top = {}, pay = {}, size = {}, staff = {};
+  const top = {}, pay = {}, size = {}, staff = {}, cat = {}, catQ = {};
   bills.forEach((b) => {
-    b.items.forEach((i) => { top[i.name] = (top[i.name] || 0) + num(i.qty) * num(i.price); size[i.ml + ' ml'] = (size[i.ml + ' ml'] || 0) + num(i.qty); });
+    const f = num(b.sub) > 0 ? (num(b.sub) - num(b.disc)) / num(b.sub) : 1; // spread the bill discount over its lines
+    b.items.forEach((i) => { const c = itemCat(i), amt = num(i.qty) * num(i.price); cat[c] = (cat[c] || 0) + amt * f; catQ[c] = (catQ[c] || 0) + num(i.qty);
+      top[i.name] = (top[i.name] || 0) + amt; size[i.ml + ' ml'] = (size[i.ml + ' ml'] || 0) + num(i.qty); });
     pay[b.pay || '—'] = (pay[b.pay || '—'] || 0) + num(b.total);
     staff[b.cashier_name || '—'] = (staff[b.cashier_name || '—'] || 0) + num(b.total);
   });
   out.innerHTML = `<div class="kpis sec">
     ${[['Sales', inr(sales)], ['Bills', n], ['Items sold', items], ['Average bill', inr(n ? sales / n : 0)], ['Unsettled', inr(uns)], ['Discount given', inr(disc)]].map(([k, val]) => `<div class="card kpi"><small>${k}</small><b>${val}</b></div>`).join('')}</div>
+    <div class="card pad sec"><h3 style="margin-top:0">Sales by category</h3><div class="kpis">${catsList().map((c) => `<div class="card kpi"><small>${esc(c)}</small><b>${inr(cat[c] || 0)}</b><small>${catQ[c] || 0} pcs</small></div>`).join('')}</div>
+    <p class="small mute" style="margin:8px 0 0">Category sales are after discount, before GST.</p></div>
     ${bars('Top products', top, inr)}${bars('Payment modes', pay, inr)}${bars('Sizes sold', size, (x) => x + ' pcs')}${bars('By staff', staff, inr)}
     <button class="btn block" id="csv" ${n ? '' : 'disabled'}>${I.dl} Download CSV</button>`;
   $('#csv').onclick = () => {
-    const rows = [['Bill no', 'Date', 'Time', 'Staff', 'Customer', 'Phone', 'Payment', 'Status', 'Product', 'Size ml', 'Qty', 'Price', 'Line total', 'Bill subtotal', 'Bill discount', 'Bill GST', 'Bill total']];
-    bills.forEach((b) => { const d = new Date(b.created_at); b.items.forEach((i) => rows.push([b.no, d.toLocaleDateString('en-CA'), d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), b.cashier_name, b.cust, b.phone, b.pay, b.status, i.name, i.ml, i.qty, i.price, r2(i.qty * i.price), b.sub, b.disc, b.gst, b.total])); });
+    const rows = [['Bill no', 'Date', 'Time', 'Staff', 'Customer', 'Phone', 'WhatsApp', 'Payment', 'Status', 'Category', 'Product', 'Size ml', 'Qty', 'Price', 'Line total', 'Bill subtotal', 'Bill discount', 'Bill GST', 'Bill total']];
+    bills.forEach((b) => { const d = new Date(b.created_at); b.items.forEach((i) => rows.push([b.no, d.toLocaleDateString('en-CA'), d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), b.cashier_name, b.cust, b.phone, b.wa, b.pay, b.status, itemCat(i), i.name, i.ml, i.qty, i.price, r2(i.qty * i.price), b.sub, b.disc, b.gst, b.total])); });
     const csv = rows.map((r) => r.map((c) => { const s = String(c ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
     download(`roza-sales-${S.rep.preset}-${new Date().toISOString().slice(0, 10)}.csv`, '﻿' + csv, 'text/csv');
   };
@@ -851,7 +884,7 @@ function viewSettings(v) {
       ${fld('shop', 'Shop name')}${fld('addr', 'Address')}${fld('phone', 'Phone')}${fld('waapp', 'Shop WhatsApp number (shown on bill)')}${fld('gstin', 'GSTIN (optional)')}</div>
     <div class="card pad sec"><h3 style="margin-top:0">Billing</h3>
       <div class="row"><div class="grow">${fld('gst', 'GST %', 'type="number" min="0" max="28" step="0.01" inputmode="decimal"')}</div><div class="grow">${fld('prefix', 'Bill number prefix')}</div></div>
-      ${fld('sizes', 'Default sizes (ml, comma separated)')}${fld('pays', 'Payment modes (comma separated)')}
+      ${fld('cats', 'Product categories (comma separated)')}${fld('sizes', 'Default sizes (ml, comma separated)')}${fld('pays', 'Payment modes (comma separated)')}
       <div class="row"><div style="width:110px">${fld('cc', 'Country code', 'inputmode="numeric"')}</div><div class="grow">${fld('footer', 'Bill footer note')}</div></div>
       <label class="switch"><input type="checkbox" name="cashierPrice" ${s.cashierPrice ? 'checked' : ''}><span>Shop login can change price and discount</span></label></div>
     <div class="card pad sec"><h3 style="margin-top:0">Notifications on this phone</h3>
@@ -904,12 +937,13 @@ async function saveSettings(f) {
   const data = {
     ...S.set, shop: E.shop.value.trim() || APP_NAME, addr: E.addr.value.trim(), phone: E.phone.value.trim(), waapp: E.waapp.value.trim(), gstin: E.gstin.value.trim().toUpperCase(),
     gst: Math.min(Math.max(num(E.gst.value), 0), 100), prefix: E.prefix.value.trim(), sizes: list(E.sizes.value).map(Number).filter((x) => x > 0),
-    pays: list(E.pays.value), cc: E.cc.value.replace(/\D/g, ''), footer: E.footer.value.trim(), cashierPrice: E.cashierPrice.checked,
+    pays: list(E.pays.value), cats: list(E.cats.value), cc: E.cc.value.replace(/\D/g, ''), footer: E.footer.value.trim(), cashierPrice: E.cashierPrice.checked,
     gkey: E.gkey.value.trim(), gmodel: E.gmodel.value || DEFAULTS.gmodel,
     gprompt: E.gprompt.value.trim() === (window.DEFAULT_AI_PROMPT || '').trim() ? '' : E.gprompt.value
   };
   if (!data.pays.length) data.pays = DEFAULTS.pays;
   if (!data.sizes.length) data.sizes = DEFAULTS.sizes;
+  if (!data.cats.length) data.cats = DEFAULTS.cats;
   const { error } = await S.sb.from('settings').update({ data }).eq('id', 1);
   const er = $('#sferr');
   if (error) { if (er) { er.textContent = errMsg(error); er.classList.remove('hidden'); } toast(errMsg(error), { err: true }); return false; }
